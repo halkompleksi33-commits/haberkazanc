@@ -1,2 +1,16 @@
-import { NextRequest, NextResponse } from "next/server"; import { env } from "cloudflare:workers"; import { requireAdmin } from "../../auth/route";
-export async function POST(r:NextRequest){const denied=await requireAdmin(r);if(denied)return denied;const {id,status}=await r.json() as {id:number;status:"Onaylandı"|"Reddedildi"};if(!env.DB||!id||!["Onaylandı","Reddedildi"].includes(status))return NextResponse.json({error:"bad request"},{status:400});const video=await env.DB.prepare("SELECT google_sub,status FROM videos WHERE id=?").bind(id).first<{google_sub:string;status:string}>();if(!video)return NextResponse.json({error:"not found"},{status:404});await env.DB.prepare("UPDATE videos SET status=? WHERE id=?").bind(status,id).run();if(status==="Onaylandı"&&video.status!=="Onaylandı")await env.DB.prepare("UPDATE contributors SET balance=balance+50 WHERE google_sub=?").bind(video.google_sub).run();return NextResponse.json({ok:true});}
+import { NextRequest, NextResponse } from "next/server";
+import { env } from "cloudflare:workers";
+import { requireAdmin } from "../../../../lib/session";
+import { approveVideo, rejectVideo } from "../../../../lib/ledger";
+
+export async function POST(request: NextRequest) {
+  const denied = await requireAdmin(request);
+  if (denied) return denied;
+  const { id, status } = await request.json().catch(() => ({})) as { id?: number; status?: string };
+  if (!env.DB || typeof id !== "number" || !Number.isSafeInteger(id) || (status !== "Onaylandı" && status !== "Reddedildi")) return NextResponse.json({ error: "bad request" }, { status: 400 });
+  const video = await env.DB.prepare("SELECT google_sub as userId FROM videos WHERE id = ?").bind(id).first<{ userId: string }>();
+  if (!video) return NextResponse.json({ error: "not found" }, { status: 404 });
+  if (status === "Onaylandı") await approveVideo(env.DB, id, video.userId);
+  else await rejectVideo(env.DB, id, video.userId);
+  return NextResponse.json({ ok: true });
+}

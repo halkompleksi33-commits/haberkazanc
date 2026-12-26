@@ -1,20 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { env } from "cloudflare:workers";
-
-function fromBase64Url(value: string) {
-  const padded = value.replaceAll("-", "+").replaceAll("_", "/").padEnd(Math.ceil(value.length / 4) * 4, "=");
-  return new TextDecoder().decode(Uint8Array.from(atob(padded), (char) => char.charCodeAt(0)));
-}
+import { currentUser } from "../../lib/session";
+import { ensureReferrals } from "../../lib/ledger";
 
 function newReferralCode() {
   return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(12)))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
-}
-
-function currentUser(request: NextRequest) {
-  const token = request.cookies.get("hk_session")?.value;
-  const [payload] = token?.split(".") ?? [];
-  if (!payload) return null;
-  try { return JSON.parse(fromBase64Url(payload)) as { sub?: string; name?: string; email?: string; exp?: number }; } catch { return null; }
 }
 
 async function ensureColumn(name: string, definition: string) {
@@ -29,13 +19,13 @@ async function setup() {
   await ensureColumn("referral_code", "referral_code TEXT");
   await ensureColumn("referred_by", "referred_by TEXT");
   await env.DB!.prepare("CREATE UNIQUE INDEX IF NOT EXISTS contributors_referral_code_idx ON contributors(referral_code)").run();
-  await env.DB!.prepare("CREATE TABLE IF NOT EXISTS referrals (referred_sub TEXT PRIMARY KEY, referrer_sub TEXT NOT NULL, reward INTEGER NOT NULL DEFAULT 10, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
+  await ensureReferrals(env.DB!);
   await env.DB!.prepare("CREATE TABLE IF NOT EXISTS videos (id INTEGER PRIMARY KEY AUTOINCREMENT, google_sub TEXT NOT NULL, title TEXT NOT NULL, category TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'İnceleniyor', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
 }
 
 export async function GET(request: NextRequest) {
-  const user = currentUser(request);
-  if (!user?.sub || !user.name || !user.email || !user.exp || user.exp < Date.now() || !env.DB) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const user = await currentUser(request);
+  if (!user || !env.DB) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   await setup();
   await env.DB.prepare("INSERT INTO contributors (google_sub, name, email, balance) VALUES (?, ?, ?, 0) ON CONFLICT(google_sub) DO UPDATE SET name = excluded.name, email = excluded.email").bind(user.sub, user.name, user.email).run();
   let contributor = await env.DB.prepare("SELECT balance, referral_code as referralCode, referred_by as referredBy FROM contributors WHERE google_sub = ?").bind(user.sub).first<{ balance: number; referralCode: string | null; referredBy: string | null }>();
@@ -52,5 +42,5 @@ export async function GET(request: NextRequest) {
   const videos = await env.DB.prepare("SELECT id, title, category, status, created_at as createdAt FROM videos WHERE google_sub = ? ORDER BY id DESC").bind(user.sub).all<{ id: number; title: string; category: string; status: string; createdAt: string }>();
   const approved = await env.DB.prepare("SELECT COUNT(*) as count FROM videos WHERE google_sub = ? AND status = 'Onaylandı'").bind(user.sub).first<{ count: number }>();
   const referralCount = await env.DB.prepare("SELECT COUNT(*) as count FROM referrals WHERE referrer_sub = ?").bind(user.sub).first<{ count: number }>();
-  return NextResponse.json({ balance: contributor?.balance ?? 0, approvedCount: approved?.count ?? 0, videos: videos.results ?? [], referralCode: contributor?.referralCode ?? null, referredBy: contributor?.referredBy ?? null, referralCount: referralCount?.count ?? 0 });
+  return NextResponse.json({ balance: contributor?.balance ?? 0, approvedCount: approved?.count ?? 0, videos: videos.results ?? [], referralCode: contributor?.referralCode ?? null, referredBy: !!contributor?.referredBy, referralCount: referralCount?.count ?? 0 });
 }

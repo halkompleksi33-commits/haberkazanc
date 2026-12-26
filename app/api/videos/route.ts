@@ -1,12 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { env } from "cloudflare:workers";
-
-function user(request: NextRequest) {
-  const token = request.cookies.get("hk_session")?.value?.split(".")[0];
-  try {
-    return token ? JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(token.replaceAll("-", "+").replaceAll("_", "/").padEnd(Math.ceil(token.length / 4) * 4, "=")), (char) => char.charCodeAt(0)))) : null;
-  } catch { return null; }
-}
+import { currentUser } from "../../lib/session";
 
 function toBase64(bytes: Uint8Array) {
   let binary = "";
@@ -15,8 +9,8 @@ function toBase64(bytes: Uint8Array) {
 }
 
 export async function POST(request: NextRequest) {
-  const currentUser = user(request) as { sub?: string; exp?: number } | null;
-  if (!currentUser?.sub || !currentUser.exp || currentUser.exp < Date.now() || !env.DB) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const user = await currentUser(request);
+  if (!user || !env.DB) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const form = await request.formData();
   const image = form.get("screenshot");
@@ -29,6 +23,6 @@ export async function POST(request: NextRequest) {
 
   const bytes = new Uint8Array(await image.arrayBuffer());
   const screenshot = `data:${image.type};base64,${toBase64(bytes)}`;
-  await env.DB.prepare("INSERT INTO videos (google_sub, title, category, status, screenshot) VALUES (?, ?, ?, 'İnceleniyor', ?)").bind(currentUser.sub, `WhatsApp teyiti: ${image.name}`, "Video teyidi", screenshot).run();
+  await env.DB.prepare("INSERT INTO videos (google_sub, title, category, status, screenshot) VALUES (?, ?, ?, 'İnceleniyor', ?)").bind(user.sub, `WhatsApp teyiti: ${image.name}`, "Video teyidi", screenshot).run();
   return NextResponse.json({ ok: true });
 }

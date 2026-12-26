@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { env } from "cloudflare:workers";
+import { ensureReferrals, REFERRAL_REWARD } from "../../../../lib/ledger";
 
 const clientId = "593474322689-nvov19qvp5ig22ojjhhjfbmgb8p2c96u.apps.googleusercontent.com";
 const parentSite = "https://haberkazanc.halkompleksi33.workers.dev/";
@@ -27,7 +28,7 @@ async function setup() {
   if (!columns.results?.some((column) => column.name === "referral_code")) await env.DB.prepare("ALTER TABLE contributors ADD COLUMN referral_code TEXT").run();
   if (!columns.results?.some((column) => column.name === "referred_by")) await env.DB.prepare("ALTER TABLE contributors ADD COLUMN referred_by TEXT").run();
   await env.DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS contributors_referral_code_idx ON contributors(referral_code)").run();
-  await env.DB.prepare("CREATE TABLE IF NOT EXISTS referrals (referred_sub TEXT PRIMARY KEY, referrer_sub TEXT NOT NULL, reward INTEGER NOT NULL DEFAULT 10, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
+  await ensureReferrals(env.DB);
 }
 async function createContributor(profile: { sub: string; name: string; email: string }, referralCode?: string) {
   if (!env.DB) return;
@@ -44,10 +45,7 @@ async function createContributor(profile: { sub: string; name: string; email: st
   const validReferrer = referrer && referrer.google_sub !== profile.sub ? referrer.google_sub : null;
   await env.DB.prepare("INSERT INTO contributors (google_sub, name, email, balance, referral_code, referred_by) VALUES (?, ?, ?, 0, ?, ?)").bind(profile.sub, profile.name, profile.email, ownCode, validReferrer).run();
   if (validReferrer) {
-    await env.DB.batch([
-      env.DB.prepare("INSERT OR IGNORE INTO referrals (referred_sub, referrer_sub, reward) VALUES (?, ?, 10)").bind(profile.sub, validReferrer),
-      env.DB.prepare("UPDATE contributors SET balance = balance + 10 WHERE google_sub = ? AND EXISTS (SELECT 1 FROM referrals WHERE referred_sub = ?)").bind(validReferrer, profile.sub),
-    ]);
+    await env.DB.prepare("INSERT OR IGNORE INTO referrals (referred_sub, referrer_sub, reward, paid) VALUES (?, ?, ?, 0)").bind(profile.sub, validReferrer, REFERRAL_REWARD).run();
   }
 }
 export async function GET(request: NextRequest) {

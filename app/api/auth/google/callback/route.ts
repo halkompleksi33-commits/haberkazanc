@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { env } from "cloudflare:workers";
+import { createHandoffToken, createSessionToken, SESSION_COOKIE } from "../../../../lib/session";
 import { ensureReferrals, REFERRAL_REWARD } from "../../../../lib/ledger";
 
 const clientId = "593474322689-nvov19qvp5ig22ojjhhjfbmgb8p2c96u.apps.googleusercontent.com";
-const parentSite = "https://haberkazanc.halkompleksi33.workers.dev/";
+const parentSite = "https://mersinmanset.tr/haberkazanc/";
 
 function failed(reason: string) { return NextResponse.redirect(new URL(`?login=failed&reason=${reason}`, parentSite)); }
-function toBase64Url(value: string) { return btoa(unescape(encodeURIComponent(value))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", ""); }
 function randomReferralCode() { return Array.from(crypto.getRandomValues(new Uint8Array(12)), (value) => value.toString(36).padStart(2, "0")).join("").slice(0, 16); }
 async function sign(value: string, secret: string) {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
@@ -66,8 +66,9 @@ export async function GET(request: NextRequest) {
   const profile = await profileResponse.json() as { sub?: string; email?: string; name?: string; picture?: string };
   if (!profile.sub || !profile.email || !profile.name) return failed("profile_fetch");
   await createContributor({ sub: profile.sub, email: profile.email, name: profile.name }, stateInfo.ref);
-  const payload = toBase64Url(JSON.stringify({ sub: profile.sub, email: profile.email, name: profile.name, picture: profile.picture, exp: Date.now() + 7 * 24 * 60 * 60 * 1000 }));
-  const response = NextResponse.redirect(parentSite);
-  response.cookies.set("hk_session", `${payload}.${await sign(payload, secret)}`, { httpOnly: true, secure: true, sameSite: "none", partitioned: true, path: "/", maxAge: 7 * 24 * 60 * 60 });
+  const user = { sub: profile.sub, email: profile.email, name: profile.name, picture: profile.picture };
+  // Anahtar "#" bölümünde taşınır; sunuculara ve ziyaret kayıtlarına gitmez.
+  const response = NextResponse.redirect(`${parentSite}#hk=${await createHandoffToken(user, secret)}`);
+  response.cookies.set("hk_session", await createSessionToken(user, secret), SESSION_COOKIE);
   return response;
 }

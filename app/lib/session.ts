@@ -39,6 +39,29 @@ export async function currentUser(request: NextRequest): Promise<SessionUser | n
   } catch { return null; }
 }
 
+/** Oturum çerezi ayarları. Partitioned: site, mersinmanset.tr sayfasının içinde açıldığında da çalışır. */
+export const SESSION_COOKIE = { httpOnly: true, secure: true, sameSite: "none", partitioned: true, path: "/", maxAge: 7 * 24 * 60 * 60 } as const;
+
+export async function createSessionToken(user: Omit<SessionUser, "exp">, secret: string) {
+  const payload = toBase64Url(new TextEncoder().encode(JSON.stringify({ ...user, exp: Date.now() + SESSION_COOKIE.maxAge * 1000 })));
+  return `${payload}.${toBase64Url(await hmac(payload, secret))}`;
+}
+
+/** Google girişinden dönen kullanıcıyı mersinmanset.tr içindeki siteye taşıyan, kısa ömürlü ve tek kullanımlık anahtar. */
+export async function createHandoffToken(user: Omit<SessionUser, "exp">, secret: string) {
+  const payload = toBase64Url(new TextEncoder().encode(JSON.stringify({ ...user, id: crypto.randomUUID(), exp: Date.now() + 2 * 60 * 1000 })));
+  return `${payload}.${toBase64Url(await hmac(`handoff:${payload}`, secret))}`;
+}
+
+export async function readHandoffToken(token: unknown, secret: string) {
+  if (typeof token !== "string") return null;
+  const [payload, signature, extra] = token.split(".");
+  if (!payload || !signature || extra !== undefined) return null;
+  if (!await sameValue(signature, toBase64Url(await hmac(`handoff:${payload}`, secret)), secret)) return null;
+  const { id, exp, ...user } = JSON.parse(fromBase64Url(payload)) as SessionUser & { id: string };
+  return exp > Date.now() ? { id, exp, user } : null;
+}
+
 /** Şifre yalnızca sunucu ayarından gelir. Ayar yoksa yönetim girişi kapalı kalır. */
 export async function createAdminToken(password: unknown) {
   const secret = process.env.ADMIN_PASSWORD;

@@ -3,6 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "HaberKazanç | Haberini kazanca dönüştür",
+  alternates: { canonical: "https://mersinmanset.tr/haberkazanc/" },
   description: "Haber gönder, onaylandığında kazan ve bakiyeni takip et.",
   icons: {
     icon: "/favicon.svg",

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { env } from "cloudflare:workers";
 import { createHandoffToken, createSessionToken, SESSION_COOKIE } from "../../../../lib/session";
 import { ensureReferrals, REFERRAL_REWARD } from "../../../../lib/ledger";
+import { notifyOwner } from "../../../../lib/notify";
 
 const clientId = "593474322689-nvov19qvp5ig22ojjhhjfbmgb8p2c96u.apps.googleusercontent.com";
 const parentSite = "https://mersinmanset.tr/haberkazanc/";
@@ -31,10 +32,10 @@ async function setup() {
   await ensureReferrals(env.DB);
 }
 async function createContributor(profile: { sub: string; name: string; email: string }, referralCode?: string) {
-  if (!env.DB) return;
+  if (!env.DB) return false;
   await setup();
   const existing = await env.DB.prepare("SELECT google_sub FROM contributors WHERE google_sub = ?").bind(profile.sub).first();
-  if (existing) return;
+  if (existing) return false;
   let ownCode = randomReferralCode();
   for (let i = 0; i < 4; i++) {
     const used = await env.DB.prepare("SELECT google_sub FROM contributors WHERE referral_code = ?").bind(ownCode).first();
@@ -47,6 +48,7 @@ async function createContributor(profile: { sub: string; name: string; email: st
   if (validReferrer) {
     await env.DB.prepare("INSERT OR IGNORE INTO referrals (referred_sub, referrer_sub, reward, paid) VALUES (?, ?, ?, 0)").bind(profile.sub, validReferrer, REFERRAL_REWARD).run();
   }
+  return true;
 }
 export async function GET(request: NextRequest) {
   const error = request.nextUrl.searchParams.get("error");
@@ -65,7 +67,8 @@ export async function GET(request: NextRequest) {
   const profileResponse = await fetch("https://openidconnect.googleapis.com/v1/userinfo", { headers: { authorization: `Bearer ${tokens.access_token}` } });
   const profile = await profileResponse.json() as { sub?: string; email?: string; name?: string; picture?: string };
   if (!profile.sub || !profile.email || !profile.name) return failed("profile_fetch");
-  await createContributor({ sub: profile.sub, email: profile.email, name: profile.name }, stateInfo.ref);
+  const isNew = await createContributor({ sub: profile.sub, email: profile.email, name: profile.name }, stateInfo.ref);
+  await notifyOwner(isNew ? `🆕 HaberKazanç'a yeni üye: ${profile.name}` : `👤 HaberKazanç'a giriş yapıldı: ${profile.name}`);
   const user = { sub: profile.sub, email: profile.email, name: profile.name, picture: profile.picture };
   // Anahtar "#" bölümünde taşınır; sunuculara ve ziyaret kayıtlarına gitmez.
   const response = NextResponse.redirect(`${parentSite}#hk=${await createHandoffToken(user, secret)}`);

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { env } from "cloudflare:workers";
 import { currentUser } from "../../lib/session";
+import { notifyOwner } from "../../lib/notify";
 
 function toBase64(bytes: Uint8Array) {
   let binary = "";
@@ -24,5 +25,6 @@ export async function POST(request: NextRequest) {
   const bytes = new Uint8Array(await image.arrayBuffer());
   const screenshot = `data:${image.type};base64,${toBase64(bytes)}`;
   await env.DB.prepare("INSERT INTO videos (google_sub, title, category, status, screenshot) VALUES (?, ?, ?, 'İnceleniyor', ?)").bind(user.sub, `WhatsApp teyiti: ${image.name}`, "Video teyidi", screenshot).run();
+  await notifyOwner(`🎥 HaberKazanç'a yeni haber geldi: ${user.name}\nVideoyu WhatsApp'ta, ekran görüntüsünü panelde kontrol et.`);
   return NextResponse.json({ ok: true });
 }
